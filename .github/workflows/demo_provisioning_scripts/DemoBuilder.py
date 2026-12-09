@@ -51,6 +51,19 @@ from demo_resources import (
 AUTOGEN_METRIC_WAIT = 900
 
 
+def _watches_autogen(plan):
+    return any(key.startswith("ld_autogen__") for key in plan.get("progressiveRelease", {}).get("metrics", {}))
+
+
+# The release plans that wait for those metrics, and the flag release plans
+# that use one of them.
+AUTOGEN_PLANS = {spec["plan"]["key"] for spec in RELEASE_PLANS if _watches_autogen(spec["plan"])}
+AUTOGEN_FLAG_RELEASE_PLANS = {
+    plan["key"] for plan in FLAG_RELEASE_PLANS
+    if any(env.get("environmentReleasePlanKey") in AUTOGEN_PLANS for env in plan["environments"])
+}
+
+
 class DemoBuilder:
     project_created = False
     flags_created = False
@@ -90,6 +103,8 @@ class DemoBuilder:
         self.create_metrics()
         self.create_metric_groups()
         self.create_flags()
+        # Early, so the flag releases are ready to start once the results run.
+        self.create_release_plans()
         # After the segments, which the Swag Assistant's member rule matches.
         self.create_ai_configs()
         # After the agents, since a graph's nodes have to exist.
@@ -101,9 +116,9 @@ class DemoBuilder:
         self.create_and_run_experiments()
         # While the results run, since the Production guarded plan waits for
         # metrics LaunchDarkly makes around ten minutes into a new project.
-        # The results' Release Autopilot thread waits for the flag releases.
+        # The results start each flag release as it turns up.
         results = self.generate_results()
-        self.create_release_plans()
+        self.create_release_plans(autogen=True)
         results.wait()
         print("Done generating demo results")
 
@@ -226,23 +241,31 @@ class DemoBuilder:
         self.flags_created = True
 
     # Create the Release Autopilot environments, plans and demo flags
-    # (definitions live in the release plan tables in demo_resources.py)
-    def create_release_plans(self):
-        print("Creating release plans...")
-        for spec in RELEASE_ENVIRONMENTS:
-            self.ldproject.create_environment(**spec)
-        for spec in RELEASE_METRICS:
-            self.ldproject.create_metric(**spec)
+    # (definitions live in the release plan tables in demo_resources.py) in
+    # two passes: early, everything that doesn't depend on the ld_autogen__
+    # metrics, so its releases are ready when the results start; then the
+    # rest, once those metrics exist.
+    def create_release_plans(self, autogen=False):
+        print("Creating release plans" + (" that watch LaunchDarkly's metrics..." if autogen else "..."))
+        if not autogen:
+            for spec in RELEASE_ENVIRONMENTS:
+                self.ldproject.create_environment(**spec)
+            for spec in RELEASE_METRICS:
+                self.ldproject.create_metric(**spec)
         for spec in RELEASE_PLANS:
-            self.ldproject.create_release_plan(spec["environment"], self.with_autogen_metrics(spec["plan"]))
+            if (spec["plan"]["key"] in AUTOGEN_PLANS) == autogen:
+                self.ldproject.create_release_plan(spec["environment"], self.with_autogen_metrics(spec["plan"]))
         for plan in FLAG_RELEASE_PLANS:
-            self.ldproject.create_flag_release_plan(plan)
+            if (plan["key"] in AUTOGEN_FLAG_RELEASE_PLANS) == autogen:
+                self.ldproject.create_flag_release_plan(plan)
         for spec in RELEASE_DEMO_FLAGS:
-            self.ldproject.create_flag(**spec["flag"])
-            self.ldproject.start_flag_release(spec["flag"]["flag_key"], **spec["release"])
+            if (spec["release"]["plan"] in AUTOGEN_PLANS) == autogen:
+                self.ldproject.create_flag(**spec["flag"])
+                self.ldproject.start_flag_release(spec["flag"]["flag_key"], **spec["release"])
         for spec in FLAG_RELEASE_DEMO_FLAGS:
-            self.ldproject.create_flag(**spec["flag"])
-            self.ldproject.start_plan_flag_release(spec["flag"]["flag_key"], spec["plan"])
+            if (spec["plan"] in AUTOGEN_FLAG_RELEASE_PLANS) == autogen:
+                self.ldproject.create_flag(**spec["flag"])
+                self.ldproject.start_plan_flag_release(spec["flag"]["flag_key"], spec["plan"])
         print("Done")
 
     # The plan as given once its ld_autogen__ metrics exist, or without the

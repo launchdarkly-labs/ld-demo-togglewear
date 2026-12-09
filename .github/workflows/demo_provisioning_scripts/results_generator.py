@@ -1078,12 +1078,17 @@ def experiments_generator(client):
 # ------------------------------------------- Release Autopilot flag releases
 
 CHECKOUT_ERROR_KEY = "checkout-error"
-RELEASE_ERROR_VISITORS = 5000
-# DemoBuilder starts the flag releases alongside this, after waiting up to
-# fifteen minutes for the metrics the Production guarded plan watches.
+# Spread over minutes, with errors on the new version climbing and jittering,
+# so the release's Monitoring chart shows a trend before LaunchDarkly calls
+# the regression and stops measuring, not a single point.
+RELEASE_ERROR_MINUTES = 8
+RELEASE_ERROR_VISITORS_PER_MINUTE = 600
+# DemoBuilder starts the last flag releases alongside this, after waiting up
+# to fifteen minutes for the metrics the Production guarded plan watches.
 RELEASE_CREATE_WAIT = 1200
-# Long enough for the immediate environments ahead of a guarded one to finish.
-RELEASE_READY_WAIT = 480
+# The guarded ones are created before the results, so they only need long
+# enough to pass through the environments released at once ahead of them.
+RELEASE_GUARDED_WAIT = 600
 
 
 def _environment_client(env_key):
@@ -1110,41 +1115,53 @@ def _flag_release_status():
     return {r["flagKey"]: (r.get("currentEnvironmentKey"), r.get("currentStatus")) for r in releases}
 
 
-def release_autopilot_generator():
-    """Starts the demo flag releases and sends their checkout errors.
+def release_start_generator():
+    """Starts each demo flag release as it turns up.
 
     Each starts on a flag evaluation in Development, which only counts once
-    the release is ready, so a second round a minute later catches the ones
-    the first was too early for. The guarded ones then get checkout errors
-    in the environment they reach, enough for LaunchDarkly to call the bad
-    ones a regression within a few minutes.
+    the release is ready, so each gets a second round a minute after its
+    first in case that one was too early.
     """
     from demo_resources import FLAG_RELEASE_DEMO_FLAGS
 
-    keys = [spec["flag"]["flag_key"] for spec in FLAG_RELEASE_DEMO_FLAGS]
+    rounds = {spec["flag"]["flag_key"]: [] for spec in FLAG_RELEASE_DEMO_FLAGS}
+    client = _environment_client("development")
+    if not client:
+        return
+    deadline = time.time() + RELEASE_CREATE_WAIT
+    try:
+        while any(len(done) < 2 for done in rounds.values()) and time.time() < deadline:
+            started = _flag_release_status()
+            for key, done in rounds.items():
+                if key in started and len(done) < 2 and (not done or time.time() - done[-1] >= 60):
+                    for i in range(20):
+                        client.variation(key, Context.builder(f"shopper-{i}").kind("user").build(), False)
+                    done.append(time.time())
+            client.flush()
+            time.sleep(15)
+        missed = [key for key, done in rounds.items() if not done]
+        if missed:
+            logging.error(f"Flag releases that never turned up to start: {', '.join(missed)}")
+        else:
+            logging.info("Release Autopilot flag releases started.")
+    finally:
+        client.close()
+
+
+def release_errors_generator():
+    """Sends checkout errors to the guarded demo flag releases.
+
+    Waits for each to be releasing in the environment it pauses in, then
+    sends enough for LaunchDarkly to call the bad ones a regression partway
+    through.
+    """
+    from demo_resources import FLAG_RELEASE_DEMO_FLAGS
+
     guarded = [(spec["flag"]["flag_key"], *spec["checkout_errors"])
                for spec in FLAG_RELEASE_DEMO_FLAGS if spec["checkout_errors"]]
-    deadline = time.time() + RELEASE_CREATE_WAIT
-    while not set(keys) <= set(_flag_release_status()):
-        if time.time() > deadline:
-            logging.error("The Release Autopilot flag releases never started, so they get no traffic.")
-            return
-        time.sleep(15)
-
     clients = {}
     try:
-        clients["development"] = _environment_client("development")
-        if not clients["development"]:
-            return
-        for _ in range(2):
-            for key in keys:
-                for i in range(20):
-                    clients["development"].variation(
-                        key, Context.builder(f"shopper-{i}").kind("user").build(), False)
-            clients["development"].flush()
-            time.sleep(60)
-
-        deadline = time.time() + RELEASE_READY_WAIT
+        deadline = time.time() + RELEASE_GUARDED_WAIT
         while True:
             status = _flag_release_status()
             waiting = [key for key, env, *_ in guarded
@@ -1157,10 +1174,18 @@ def release_autopilot_generator():
 
         for env in {env for _, env, *_ in guarded}:
             clients[env] = _environment_client(env)
-        for _ in range(2):
-            for _ in range(RELEASE_ERROR_VISITORS):
+        for minute in range(RELEASE_ERROR_MINUTES):
+            started = time.time()
+            # Reaches the full on-rate about two thirds of the way through.
+            climb = min(1.0, (minute + 1) / (RELEASE_ERROR_MINUTES * 0.66))
+            rates = [(key, env,
+                      off_rate * random.uniform(0.7, 1.3),
+                      (off_rate + (on_rate - off_rate) * climb) * random.uniform(0.75, 1.25))
+                     for key, env, off_rate, on_rate in guarded]
+            visitors = int(RELEASE_ERROR_VISITORS_PER_MINUTE * random.uniform(0.75, 1.25))
+            for _ in range(visitors):
                 ctx = generate_shopper_context()
-                for key, env, off_rate, on_rate in guarded:
+                for key, env, off_rate, on_rate in rates:
                     if not clients[env]:
                         continue
                     served = clients[env].variation(key, ctx, False)
@@ -1169,8 +1194,8 @@ def release_autopilot_generator():
             for client in clients.values():
                 if client:
                     client.flush()
-            time.sleep(20)
-        logging.info("Release Autopilot flag releases started.")
+            time.sleep(max(0, 60 - (time.time() - started)))
+        logging.info("Release Autopilot checkout errors sent.")
     finally:
         for client in clients.values():
             if client:
@@ -1232,13 +1257,15 @@ def generate_results(project_key, api_key):
     # their traffic back while their rollout stages ran on regardless.
     experiments_thread = threading.Thread(
         target=experiments_generator, args=(client,))
-    release_thread = threading.Thread(target=release_autopilot_generator)
+    release_start_thread = threading.Thread(target=release_start_generator)
+    release_errors_thread = threading.Thread(target=release_errors_generator)
 
     inventory_thread.start()
     order_thread.start()
     stylist_thread.start()
     experiments_thread.start()
-    release_thread.start()
+    release_start_thread.start()
+    release_errors_thread.start()
 
     logging.info("Guarded release generators running.")
     logging.info("  06 Live Inventory Service should reach 100% in about 10 minutes.")
@@ -1254,9 +1281,11 @@ def generate_results(project_key, api_key):
     order_thread.join(timeout=MAX_GENERATOR_WAIT)
     stylist_thread.join(timeout=MAX_GENERATOR_WAIT)
     experiments_thread.join(timeout=MAX_GENERATOR_WAIT)
-    release_thread.join(timeout=MAX_GENERATOR_WAIT)
+    release_start_thread.join(timeout=MAX_GENERATOR_WAIT)
+    release_errors_thread.join(timeout=MAX_GENERATOR_WAIT)
 
-    threads = (inventory_thread, order_thread, stylist_thread, experiments_thread, release_thread)
+    threads = (inventory_thread, order_thread, stylist_thread, experiments_thread,
+               release_start_thread, release_errors_thread)
     still_running = [t for t in threads if t.is_alive()]
     if still_running:
         logging.warning(

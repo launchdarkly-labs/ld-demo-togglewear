@@ -2213,7 +2213,7 @@ FLAG_RELEASE_PLANS = [
 RELEASE_DEMO_FLAGS = [
     {'flag': {
         'flag_key': 'gift-card-redemption',
-        'flag_name': 'Gift card redemption - Env Release Plan',
+        'flag_name': '15 - Gift card redemption - Env Release Plan',
         'description': 'Release Autopilot demo: the gift card field and redeem endpoint from the '
                        'showcase pull request. No ToggleWear code reads this flag, so its release '
                        'changes nothing in the store.',
@@ -2232,10 +2232,10 @@ RELEASE_DEMO_FLAGS = [
 ]
 
 
-def _release_flag(key, name, description, plan, checkout_errors=None):
+def _release_flag(number, key, name, description, plan, checkout_errors=None):
     return {'flag': {
                 'flag_key': key,
-                'flag_name': f'{name} - Flag Release Plan',
+                'flag_name': f'{number} - {name} - Flag Release Plan',
                 'description': f'Release Autopilot demo: {description} No ToggleWear code reads '
                                'this flag.',
                 'variations': [{'value': True, 'name': 'On'}, {'value': False, 'name': 'Off'}],
@@ -2254,23 +2254,26 @@ def _release_flag(key, name, description, plan, checkout_errors=None):
 # Development so they start, then sends checkout-error events in each
 # checkout_errors environment, at (chance when off, chance when on), so a
 # guarded release there pauses as a regression or keeps going. Store locator
-# finishes at once and turns up under Ready for cleanup after seven days
-# without evaluations.
+# and Order notes finish at once and turn up under Ready for cleanup after
+# seven days without evaluations.
 FLAG_RELEASE_DEMO_FLAGS = [
-    _release_flag('express-checkout', 'Back in stock alerts',
+    _release_flag(16, 'express-checkout', 'Back in stock alerts',
                   'A flag release that moves through Development, Test, Staging and Production '
                   'in order.',
                   'development-to-production'),
-    _release_flag('wishlist-sharing', 'Wishlist sharing', 'Lets shoppers share a wishlist link.',
+    _release_flag(17, 'wishlist-sharing', 'Wishlist sharing',
+                  'Lets shoppers share a wishlist link.',
                   'straight-to-staging'),
-    _release_flag('size-finder', 'Size finder', 'Recommends a size from past orders.',
+    _release_flag(18, 'size-finder', 'Size finder', 'Recommends a size from past orders.',
                   'production-guarded', checkout_errors=('production', 0.02, 0.02)),
-    _release_flag('one-click-reorder', 'One-click reorder',
+    _release_flag(19, 'one-click-reorder', 'One-click reorder',
                   'Reorder a past order from the account page.',
                   'guarded-staging', checkout_errors=('staging', 0.02, 0.30)),
-    _release_flag('product-reviews', 'Product reviews',
+    _release_flag(20, 'product-reviews', 'Product reviews',
                   'Star ratings and reviews on product pages.',
                   'production-guarded', checkout_errors=('production', 0.02, 0.30)),
-    _release_flag('order-tracking', 'Store locator', 'Finds the nearest pop-up shop.',
+    _release_flag(21, 'order-tracking', 'Store locator', 'Finds the nearest pop-up shop.',
+                  'ship-everywhere'),
+    _release_flag(22, 'order-notes', 'Order notes', 'Lets shoppers add a note to their order.',
                   'ship-everywhere'),
 ]
