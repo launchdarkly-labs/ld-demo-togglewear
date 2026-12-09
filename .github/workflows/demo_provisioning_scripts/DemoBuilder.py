@@ -48,7 +48,7 @@ from demo_resources import (
 
 # How long to wait for the ld_autogen__ metrics LaunchDarkly makes a few
 # minutes after a new project, before a plan that watches them goes without.
-AUTOGEN_METRIC_WAIT = 300
+AUTOGEN_METRIC_WAIT = 900
 
 
 class DemoBuilder:
@@ -99,20 +99,22 @@ class DemoBuilder:
         # After the flags, which each experiment takes over, and before the
         # results, so the generated traffic lands in a running iteration.
         self.create_and_run_experiments()
-        # Late, so LaunchDarkly has had time to make the metrics the
-        # Production guarded plan watches, and before the results, which start
-        # the flag releases and send their checkout errors.
+        # While the results run, since the Production guarded plan waits for
+        # metrics LaunchDarkly makes around ten minutes into a new project.
+        # The results' Release Autopilot thread waits for the flag releases.
+        results = self.generate_results()
         self.create_release_plans()
-        self.generate_results()
+        results.wait()
+        print("Done generating demo results")
 
     # Synthetic traffic for the guarded releases and the experiments, in a
     # subprocess so the SDK client it opens is torn down with it.
     #
     # Has to run after create_flags and create_ai_configs: the guarded release
     # generators poll for their rollout and give up if it never turns up.
-    # Blocks while they work, which is around ten minutes — flag 07 is rolled
-    # back after six to eight, and flag 06 and the Personal Stylist take the
-    # full ten to walk their rollouts up to 100%.
+    # Returns the running subprocess to wait on. It works for around ten
+    # minutes — flag 07 is rolled back after six to eight, and flag 06 and the
+    # Personal Stylist take the full ten to walk their rollouts up to 100%.
     def generate_results(self):
         print("Generating demo results — allow around 10 minutes", end="...\n")
         env = os.environ.copy()
@@ -121,7 +123,7 @@ class DemoBuilder:
         env["LD_SDK_KEY"] = self.sdk_key
         env["LD_CLIENT_KEY"] = self.client_id
 
-        proc = subprocess.Popen(
+        return subprocess.Popen(
             # sys.executable rather than "python3": the observability plugin
             # lives in whichever interpreter installed requirements.txt, and a
             # bare "python3" would resolve to the system one and silently drop
@@ -129,8 +131,6 @@ class DemoBuilder:
             [sys.executable, os.path.join(os.path.dirname(__file__), "LDGeneratorsRunner.py")],
             env=env,
         )
-        proc.wait()
-        print("Done")
 
     def create_project(self):
         if self.ldproject.project_exists(self.project_key):

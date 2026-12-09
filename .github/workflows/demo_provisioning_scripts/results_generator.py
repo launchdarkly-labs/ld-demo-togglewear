@@ -1079,6 +1079,9 @@ def experiments_generator(client):
 
 CHECKOUT_ERROR_KEY = "checkout-error"
 RELEASE_ERROR_VISITORS = 5000
+# DemoBuilder starts the flag releases alongside this, after waiting up to
+# fifteen minutes for the metrics the Production guarded plan watches.
+RELEASE_CREATE_WAIT = 1200
 # Long enough for the immediate environments ahead of a guarded one to finish.
 RELEASE_READY_WAIT = 480
 
@@ -1121,6 +1124,13 @@ def release_autopilot_generator():
     keys = [spec["flag"]["flag_key"] for spec in FLAG_RELEASE_DEMO_FLAGS]
     guarded = [(spec["flag"]["flag_key"], *spec["checkout_errors"])
                for spec in FLAG_RELEASE_DEMO_FLAGS if spec["checkout_errors"]]
+    deadline = time.time() + RELEASE_CREATE_WAIT
+    while not set(keys) <= set(_flag_release_status()):
+        if time.time() > deadline:
+            logging.error("The Release Autopilot flag releases never started, so they get no traffic.")
+            return
+        time.sleep(15)
+
     clients = {}
     try:
         clients["development"] = _environment_client("development")
