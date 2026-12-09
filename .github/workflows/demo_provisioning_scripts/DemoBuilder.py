@@ -258,13 +258,18 @@ class DemoBuilder:
         for plan in FLAG_RELEASE_PLANS:
             if (plan["key"] in AUTOGEN_FLAG_RELEASE_PLANS) == autogen:
                 self.ldproject.create_flag_release_plan(plan)
+        # Every flag in the first pass, in table order, so they list in number
+        # order by creation date; only the releases wait.
+        if not autogen:
+            for spec in RELEASE_DEMO_FLAGS + FLAG_RELEASE_DEMO_FLAGS:
+                self.ldproject.create_flag(**spec["flag"])
         for spec in RELEASE_DEMO_FLAGS:
             if (spec["release"]["plan"] in AUTOGEN_PLANS) == autogen:
-                self.ldproject.create_flag(**spec["flag"])
                 self.ldproject.start_flag_release(spec["flag"]["flag_key"], **spec["release"])
-        for spec in FLAG_RELEASE_DEMO_FLAGS:
+        # Last first: the Releases page lists the newest release at the top,
+        # and the ones that wait have the lowest numbers.
+        for spec in reversed(FLAG_RELEASE_DEMO_FLAGS):
             if (spec["plan"] in AUTOGEN_FLAG_RELEASE_PLANS) == autogen:
-                self.ldproject.create_flag(**spec["flag"])
                 self.ldproject.start_plan_flag_release(spec["flag"]["flag_key"], spec["plan"])
         print("Done")
 
