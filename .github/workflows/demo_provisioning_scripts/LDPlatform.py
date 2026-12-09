@@ -321,8 +321,8 @@ class LDPlatform:
     ##################################################
     # Create an environment
     ##################################################
-    def create_environment(self, env_key, env_name):
-        payload = {"key": env_key, "name": env_name, "color": "DADBEE"}
+    def create_environment(self, env_key, env_name, color="DADBEE"):
+        payload = {"key": env_key, "name": env_name, "color": color}
         response = self.getrequest(
             "POST",
             "https://app.launchdarkly.com/api/v2/projects/" + self.project_key + "/environments",
@@ -445,14 +445,15 @@ class LDPlatform:
         migration_stages=0,
         prerequisites=[],
         temporary=False,
+        client_side=True,
     ):
         payload = {
             "key": flag_key,
             "name": flag_name,
             "description": description,
             "clientSideAvailability": {
-                "usingEnvironmentId": True,
-                "usingMobileKey": True,
+                "usingEnvironmentId": client_side,
+                "usingMobileKey": client_side,
             },
             "temporary": temporary,
             "maintainerId": self.user_id
@@ -1845,6 +1846,16 @@ class LDPlatform:
                 "comment": comment,
             },
             "release on " + flag_key,
+        )
+
+    # Starts a release across environments on a flag release plan. It waits
+    # for its first environment's trigger, a flag evaluation there, which
+    # only registers once the release is ready a minute or so later.
+    def start_plan_flag_release(self, flag_key, plan_key):
+        return self._post_release_api(
+            f"/flags/{flag_key}/flag-releases",
+            {"kind": "plan", "planKey": plan_key},
+            "flag release on " + flag_key,
         )
 
     def create_shortcut(self, name, key, icon, tags, env_key, sort_by="name"):

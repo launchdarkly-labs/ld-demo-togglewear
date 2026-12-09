@@ -38,14 +38,17 @@ from demo_resources import (
     DATASETS,
     PLAYGROUNDS,
     AGENT_OPTIMIZATIONS,
+    RELEASE_ENVIRONMENTS,
+    RELEASE_METRICS,
     RELEASE_PLANS,
     FLAG_RELEASE_PLANS,
     RELEASE_DEMO_FLAGS,
+    FLAG_RELEASE_DEMO_FLAGS,
 )
 
-# The shared booth environments, events1-togglewear and up, which is also what
-# lib/eventStore.ts shows the Release Autopilot view on.
-EVENT_PROJECT = re.compile(r"^events\d+-togglewear$")
+# How long to wait for the ld_autogen__ metrics LaunchDarkly makes a few
+# minutes after a new project, before a plan that watches them goes without.
+AUTOGEN_METRIC_WAIT = 300
 
 
 class DemoBuilder:
@@ -87,7 +90,6 @@ class DemoBuilder:
         self.create_metrics()
         self.create_metric_groups()
         self.create_flags()
-        self.create_release_plans()
         # After the segments, which the Swag Assistant's member rule matches.
         self.create_ai_configs()
         # After the agents, since a graph's nodes have to exist.
@@ -97,6 +99,10 @@ class DemoBuilder:
         # After the flags, which each experiment takes over, and before the
         # results, so the generated traffic lands in a running iteration.
         self.create_and_run_experiments()
+        # Late, so LaunchDarkly has had time to make the metrics the
+        # Production guarded plan watches, and before the results, which start
+        # the flag releases and send their checkout errors.
+        self.create_release_plans()
         self.generate_results()
 
     # Synthetic traffic for the guarded releases and the experiments, in a
@@ -219,20 +225,48 @@ class DemoBuilder:
         print("Done")
         self.flags_created = True
 
-    # Event projects only (definitions live in the release plan tables in
-    # demo_resources.py)
+    # Create the Release Autopilot environments, plans and demo flags
+    # (definitions live in the release plan tables in demo_resources.py)
     def create_release_plans(self):
-        if not EVENT_PROJECT.match(self.project_key):
-            return
         print("Creating release plans...")
+        for spec in RELEASE_ENVIRONMENTS:
+            self.ldproject.create_environment(**spec)
+        for spec in RELEASE_METRICS:
+            self.ldproject.create_metric(**spec)
         for spec in RELEASE_PLANS:
-            self.ldproject.create_release_plan(spec["environment"], spec["plan"])
+            self.ldproject.create_release_plan(spec["environment"], self.with_autogen_metrics(spec["plan"]))
         for plan in FLAG_RELEASE_PLANS:
             self.ldproject.create_flag_release_plan(plan)
         for spec in RELEASE_DEMO_FLAGS:
             self.ldproject.create_flag(**spec["flag"])
             self.ldproject.start_flag_release(spec["flag"]["flag_key"], **spec["release"])
+        for spec in FLAG_RELEASE_DEMO_FLAGS:
+            self.ldproject.create_flag(**spec["flag"])
+            self.ldproject.start_plan_flag_release(spec["flag"]["flag_key"], spec["plan"])
         print("Done")
+
+    # The plan as given once its ld_autogen__ metrics exist, or without the
+    # ones still missing after AUTOGEN_METRIC_WAIT, since LaunchDarkly
+    # rejects a plan that names a metric it doesn't have.
+    def with_autogen_metrics(self, plan):
+        metrics = plan.get("progressiveRelease", {}).get("metrics", {})
+        missing = [key for key in metrics if key.startswith("ld_autogen__")]
+        deadline = time.time() + AUTOGEN_METRIC_WAIT
+        while missing:
+            missing = [key for key in missing if not self.ldproject.metric_exists(key)]
+            if not missing or time.time() > deadline:
+                break
+            time.sleep(15)
+        if not missing:
+            return plan
+        print(f"Creating {plan['key']} without {', '.join(missing)}, which LaunchDarkly hasn't made yet")
+        kept = {key: value for key, value in metrics.items() if key not in missing}
+        progressive = dict(plan["progressiveRelease"])
+        if kept:
+            progressive["metrics"] = kept
+        else:
+            del progressive["metrics"]
+        return dict(plan, progressiveRelease=progressive)
 
     # Create all the segments (definitions live in the SEGMENTS table above)
     def create_segments(self):

@@ -2008,18 +2008,66 @@ AGENT_OPTIMIZATIONS = [
 ]
 
 
-# ---- Release plans, event projects only ----
+# ---- Release plans ----
 #
-# The Release Autopilot view in the event stores' Architecture tab sends
-# demoers to Project settings > Release settings and to a flag's Release tab,
-# so an eventsN-togglewear project is built with the plans it describes and a
-# demo flag whose staged Production release is already under way. No other
-# project gets them. Allocations are in thousandths of a percent; the last
-# step of a phase finishes at 100% without being listed.
+# The Release Autopilot view in the Architecture tab sends demoers to Project
+# settings > Release settings, the Releases page and a flag's Release tab, so
+# every project is built with the plans it describes, a demo flag whose staged
+# Production release is already under way, and a flag release in each stage
+# the Releases page shows. Allocations are in thousandths of a percent; the
+# last step of a phase finishes at 100% without being listed.
 _EVERYONE = {'contextKind': 'user', 'attribute': 'kind', 'op': 'in', 'values': ['user']}
-_WEEK_MS = 7 * 24 * 60 * 60 * 1000
+_MINUTE_MS = 60 * 1000
+_DAY_MS = 24 * 60 * 60 * 1000
+_WEEK_MS = 7 * _DAY_MS
 
-# LDPlatform.create_release_plan(environment, plan)
+# The two the flag release plans add to Test and Production.
+# LDPlatform.create_environment(**spec)
+RELEASE_ENVIRONMENTS = [
+    {'env_key': 'development', 'env_name': 'Development', 'color': '3D9BF5'},
+    {'env_key': 'staging', 'env_name': 'Staging', 'color': 'B8A4F7'},
+]
+
+# The event the release traffic tracks, which the checkout guarded plans watch.
+# LDPlatform.create_metric(**spec)
+RELEASE_METRICS = [
+    {'metric_key': 'checkout-errors',
+     'metric_name': 'Checkout errors',
+     'event_key': 'checkout-error',
+     'metric_description': 'Errors shoppers hit during checkout. Release Autopilot demo metric.',
+     'numeric': False,
+     'success_criteria': 'LowerThanBaseline',
+     'unit_aggregation_type': 'sum',
+     'tags': ['release-autopilot-demo']},
+]
+
+
+# One audience ramped in steps of (allocation, duration). With a metric, the
+# release pauses as a regression for someone to decide on instead of rolling
+# back, which is what fills the Releases page's Regressions tab.
+def _ramp(environment, key, name, description, steps, metric=None):
+    progressive = {
+        'randomizationUnit': 'user',
+        'advancementMode': 'automatic',
+        'phases': [
+            {'description': f'Everyone in {environment.title()}',
+             'clauses': [_EVERYONE],
+             'steps': [{'allocation': a, 'durationMillis': d} for a, d in steps]},
+        ],
+    }
+    if metric:
+        progressive['metrics'] = {metric: {'isGroup': False, 'autoRollback': False}}
+    return {'environment': environment,
+            'plan': {'key': key, 'name': name, 'description': description,
+                     'releaseMethod': 'progressive_release',
+                     'progressiveRelease': progressive}}
+
+
+_CHECKOUT_GUARDED = [(10000, 2 * _DAY_MS), (25000, 5 * _DAY_MS), (50000, 7 * _DAY_MS)]
+
+# LDPlatform.create_release_plan(environment, plan). production-guarded-release
+# watches two metrics LaunchDarkly makes a few minutes after the project, so
+# DemoBuilder waits for them before creating it.
 RELEASE_PLANS = [
     {'environment': 'test',
      'plan': {
@@ -2074,7 +2122,36 @@ RELEASE_PLANS = [
              },
          },
      }},
+    _ramp('development', 'development-steady-release', 'Development: steady release',
+          'Ramps 25% then 50% ten minutes apart, then finishes at 100%.',
+          [(25000, 10 * _MINUTE_MS), (50000, 10 * _MINUTE_MS)]),
+    _ramp('test', 'test-steady-release', 'Test: steady release',
+          'Ramps 25% then 50% over a week, then finishes at 100%.',
+          [(25000, 3 * _DAY_MS), (50000, 4 * _DAY_MS)]),
+    _ramp('staging', 'staging-steady-release', 'Staging: steady release',
+          'Ramps 10%, 25% and 50% over two weeks, then finishes at 100%.',
+          [(10000, 3 * _DAY_MS), (25000, 4 * _DAY_MS), (50000, 7 * _DAY_MS)]),
+    _ramp('staging', 'staging-guarded-release', 'Staging: guarded release',
+          'Ramps 10%, 25% and 50% over two weeks. Pauses and asks for a decision if checkout '
+          'errors get worse.',
+          _CHECKOUT_GUARDED, metric='checkout-errors'),
+    _ramp('production', 'production-checkout-guarded-release',
+          'Production: checkout guarded release',
+          'Ramps 10%, 25% and 50% over two weeks. Pauses and asks for a decision if checkout '
+          'errors get worse.',
+          _CHECKOUT_GUARDED, metric='checkout-errors'),
 ]
+
+
+# A flag release plan environment: run its environment plan, or release at
+# once, when the one before finishes. The first starts on a flag evaluation.
+def _stage(environment, plan=None, first=False):
+    stage = {'environmentKey': environment, 'triggerType': 'flag_eval' if first else 'promotion'}
+    if plan:
+        stage['environmentReleasePlanKey'] = plan
+    else:
+        stage['isImmediate'] = True
+    return stage
 
 # LDPlatform.create_flag_release_plan(plan), after the plans it names.
 FLAG_RELEASE_PLANS = [
@@ -2089,6 +2166,44 @@ FLAG_RELEASE_PLANS = [
          {'environmentKey': 'production', 'environmentReleasePlanKey': 'production-guarded-release',
           'triggerType': 'promotion'},
      ]},
+    {'key': 'development-to-production',
+     'name': 'Development to production',
+     'description': 'Releases in Development, Test, Staging and Production in order. Each '
+                    'environment starts once the one before it finishes.',
+     'executionMode': 'sequential',
+     'environments': [_stage('development', 'development-steady-release', first=True),
+                      _stage('test', 'test-steady-release'),
+                      _stage('staging', 'staging-steady-release'),
+                      _stage('production', 'production-guarded-release')]},
+    {'key': 'straight-to-staging',
+     'name': 'Straight to staging',
+     'description': 'Releases at once in Development and Test, then runs a steady release in '
+                    'Staging and a guarded one in Production.',
+     'executionMode': 'sequential',
+     'environments': [_stage('development', first=True), _stage('test'),
+                      _stage('staging', 'staging-steady-release'),
+                      _stage('production', 'production-guarded-release')]},
+    {'key': 'guarded-staging',
+     'name': 'Guarded staging',
+     'description': 'Releases at once in Development and Test, then guarded releases in Staging '
+                    'and Production.',
+     'executionMode': 'sequential',
+     'environments': [_stage('development', first=True), _stage('test'),
+                      _stage('staging', 'staging-guarded-release'),
+                      _stage('production', 'production-checkout-guarded-release')]},
+    {'key': 'production-guarded',
+     'name': 'Production guarded',
+     'description': 'Releases at once in Development, Test and Staging, then a guarded release '
+                    'in Production.',
+     'executionMode': 'sequential',
+     'environments': [_stage('development', first=True), _stage('test'), _stage('staging'),
+                      _stage('production', 'production-checkout-guarded-release')]},
+    {'key': 'ship-everywhere',
+     'name': 'Ship everywhere',
+     'description': 'Releases at once in every environment, for small, low-risk changes.',
+     'executionMode': 'sequential',
+     'environments': [_stage('development', first=True), _stage('test'), _stage('staging'),
+                      _stage('production')]},
 ]
 
 # create_flag(**spec["flag"]), then LDPlatform.start_flag_release(key, **spec["release"]).
@@ -2098,7 +2213,7 @@ FLAG_RELEASE_PLANS = [
 RELEASE_DEMO_FLAGS = [
     {'flag': {
         'flag_key': 'gift-card-redemption',
-        'flag_name': 'Gift card redemption',
+        'flag_name': 'Gift card redemption - Env Release Plan',
         'description': 'Release Autopilot demo: the gift card field and redeem endpoint from the '
                        'showcase pull request. No ToggleWear code reads this flag, so its release '
                        'changes nothing in the store.',
@@ -2114,4 +2229,48 @@ RELEASE_DEMO_FLAGS = [
         'target_value': True,
         'comment': 'Release Autopilot demo: a staged release that runs for weeks',
      }},
+]
+
+
+def _release_flag(key, name, description, plan, checkout_errors=None):
+    return {'flag': {
+                'flag_key': key,
+                'flag_name': f'{name} - Flag Release Plan',
+                'description': f'Release Autopilot demo: {description} No ToggleWear code reads '
+                               'this flag.',
+                'variations': [{'value': True, 'name': 'On'}, {'value': False, 'name': 'Off'}],
+                'tags': ['release-autopilot-demo'],
+                'temporary': True,
+                # Kept off the client side so the audience generator, which
+                # evaluates every client-side flag, can't move their releases.
+                'client_side': False,
+            },
+            'plan': plan,
+            'checkout_errors': checkout_errors}
+
+
+# create_flag(**spec["flag"]), then LDPlatform.start_plan_flag_release(key, spec["plan"]).
+# One per stage the Releases page shows. results_generator evaluates them in
+# Development so they start, then sends checkout-error events in each
+# checkout_errors environment, at (chance when off, chance when on), so a
+# guarded release there pauses as a regression or keeps going. Store locator
+# finishes at once and turns up under Ready for cleanup after seven days
+# without evaluations.
+FLAG_RELEASE_DEMO_FLAGS = [
+    _release_flag('express-checkout', 'Back in stock alerts',
+                  'A flag release that moves through Development, Test, Staging and Production '
+                  'in order.',
+                  'development-to-production'),
+    _release_flag('wishlist-sharing', 'Wishlist sharing', 'Lets shoppers share a wishlist link.',
+                  'straight-to-staging'),
+    _release_flag('size-finder', 'Size finder', 'Recommends a size from past orders.',
+                  'production-guarded', checkout_errors=('production', 0.02, 0.02)),
+    _release_flag('one-click-reorder', 'One-click reorder',
+                  'Reorder a past order from the account page.',
+                  'guarded-staging', checkout_errors=('staging', 0.02, 0.30)),
+    _release_flag('product-reviews', 'Product reviews',
+                  'Star ratings and reviews on product pages.',
+                  'production-guarded', checkout_errors=('production', 0.02, 0.30)),
+    _release_flag('order-tracking', 'Store locator', 'Finds the nearest pop-up shop.',
+                  'ship-everywhere'),
 ]

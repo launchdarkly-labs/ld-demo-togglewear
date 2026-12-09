@@ -28,11 +28,17 @@ from demo_resources import (
     CONTEXT_KINDS,
     DATASETS,
     EXPERIMENTS,
+    FLAG_RELEASE_DEMO_FLAGS,
+    FLAG_RELEASE_PLANS,
     FLAGS,
     METRIC_GROUPS,
     METRICS,
     PLAYGROUNDS,
     PROMPT_SNIPPETS,
+    RELEASE_DEMO_FLAGS,
+    RELEASE_ENVIRONMENTS,
+    RELEASE_METRICS,
+    RELEASE_PLANS,
     SEGMENTS,
 )
 
@@ -98,19 +104,33 @@ class BuildCheck:
                     None if body is None else {c["key"] for c in body.get("items", [])})
 
         metrics = self.listed(f"/api/v2/metrics/{p}")
-        self.expect("Metric", [(m["metric_key"], m.get("metric_name") or m["metric_key"]) for m in METRICS],
+        self.expect("Metric", [(m["metric_key"], m.get("metric_name") or m["metric_key"])
+                               for m in METRICS + RELEASE_METRICS],
                     None if metrics is None else {m["key"] for m in metrics})
         groups = self.listed(f"/api/v2/projects/{p}/metric-groups", "beta")
         self.expect("Metric group", [(g["group_key"], g.get("group_name") or g["group_key"]) for g in METRIC_GROUPS],
                     None if groups is None else {g["key"] for g in groups})
 
+        self.check_release(p)
         self.check_experiments(p)
         self.check_ai(p)
         self.check_reset_key(p)
         return self.missing
 
+    def check_release(self, p):
+        status, body = self.get(f"/api/v2/projects/{p}/environments")
+        self.expect("Environment", [(e["env_key"], e["env_name"]) for e in RELEASE_ENVIRONMENTS],
+                    None if body is None else {e["key"] for e in body.get("items", [])})
+        found = {s["plan"]["key"] for s in RELEASE_PLANS
+                 if self.get(f"/api/v2/projects/{p}/environments/{s['environment']}/release-plans/"
+                             f"{s['plan']['key']}", "beta")[1] is not None}
+        self.expect("Release plan", [(s["plan"]["key"], s["plan"]["name"]) for s in RELEASE_PLANS], found)
+        found = {plan["key"] for plan in FLAG_RELEASE_PLANS
+                 if self.get(f"/api/v2/projects/{p}/flag-release-plans/{plan['key']}", "beta")[1] is not None}
+        self.expect("Flag release plan", [(plan["key"], plan["name"]) for plan in FLAG_RELEASE_PLANS], found)
+
     def check_flags(self, p):
-        specs = [s for s in FLAGS if "flag" in s]
+        specs = [s for s in FLAGS if "flag" in s] + RELEASE_DEMO_FLAGS + FLAG_RELEASE_DEMO_FLAGS
         flags = self.listed(f"/api/v2/flags/{p}?summary=1")
         self.expect("Flag", [(s["flag"]["flag_key"], s["flag"]["flag_name"]) for s in specs],
                     None if flags is None else {f["key"] for f in flags})
