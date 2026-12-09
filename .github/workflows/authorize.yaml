@@ -4,11 +4,11 @@ name: Authorize
 # passes, because a run can read the repository's secrets and change anyone's
 # environment. Two checks:
 #
-# Who started it. Only these GitHub accounts may:
+# Who started it. Only Demo Engineering's GitHub accounts may:
 #
-#   mgarza86             Melanie. The Demo Hub starts every user's Create and
-#                        Rebuild with her token, so all of those count as her.
-#   kevincloud           Kevin.
+#   mgarza86             The Demo Hub starts every user's Create and Rebuild
+#                        with this account's token, so all of those count as it.
+#   kevincloud
 #
 # If the Demo Hub's GH_TOKEN is ever replaced with someone else's, add their
 # account here first, or every Create and Rebuild will stop at this check.
@@ -45,7 +45,7 @@ jobs:
               echo "Started by $STARTED_BY."
               ;;
             *)
-              echo "::error::$STARTED_BY can't start ToggleWear workflows. Create and rebuild environments from the Demo Hub, or ask Melanie Garza or Kevin Cochran."
+              echo "::error::$STARTED_BY can't start ToggleWear workflows. Create and rebuild environments from the Demo Hub, or ask Demo Engineering in #ask-demoengineering."
               exit 1
               ;;
           esac
