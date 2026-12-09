@@ -26,19 +26,15 @@ const DOCS = "https://launchdarkly.com/docs";
 
 export default function ArchitectureTab() {
   const [view, setView] = useState<View>("platform");
-  const [autopilot, setAutopilot] = useState(false);
   const [restored, setRestored] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const views = autopilot ? VIEWS : VIEWS.filter((v) => v.id !== "autopilot");
 
   useEffect(() => {
-    // Shown in the event stores only for now.
-    const shown = isEventStore();
-    setAutopilot(shown);
-    let next: View = shown ? "autopilot" : "platform";
+    // The event stores open on Release Autopilot, which their booth demos lead with.
+    let next: View = isEventStore() ? "autopilot" : "platform";
     try {
       const saved = window.sessionStorage.getItem(STORAGE_KEY);
-      if (VIEWS.some((v) => v.id === saved) && (shown || saved !== "autopilot")) {
+      if (VIEWS.some((v) => v.id === saved)) {
         next = saved as View;
       }
     } catch {
@@ -61,7 +57,7 @@ export default function ArchitectureTab() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap gap-1.5 px-6 py-4" role="group" aria-label="Views">
-        {views.map(({ id, label, isNew }) => (
+        {VIEWS.map(({ id, label, isNew }) => (
           <button
             key={id}
             type="button"
@@ -83,7 +79,7 @@ export default function ArchitectureTab() {
         ))}
       </div>
       <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-6">
-        {view === "autopilot" && autopilot && <ReleaseAutopilot />}
+        {view === "autopilot" && <ReleaseAutopilot />}
         {view === "platform" && <Platform />}
         {view === "togglewear" && <ToggleWear />}
         {view === "flows" && <Flows />}
@@ -398,7 +394,24 @@ function ReleaseAutopilot() {
                 <li>Watches server and browser error rates, and rolls back by itself if either gets worse</li>
               </ul>
             </li>
+            <li>
+              <b className="font-medium">3. Development, Test and Staging: steady releases.</b>{" "}
+              <span className="text-grays-04">
+                Ten minutes a step in Development, then days a step in Test and Staging.
+              </span>
+            </li>
+            <li>
+              <b className="font-medium">4. Staging and Production: checkout guarded releases.</b>{" "}
+              <span className="text-grays-04">
+                10%, 25%, then 50% over two weeks, pausing for a decision if checkout errors go up.
+              </span>
+            </li>
           </ol>
+          <p className="font-sohne text-small text-grays-04">
+            The flag release plan Test, then production is the default, and every flag Release
+            Autopilot creates follows it. Five more, from Development to production to Ship
+            everywhere, run the demo flags tagged release-autopilot-demo.
+          </p>
         </div>
         <DocsLink href={`${DOCS}/home/release-autopilot/autorelease`}>Auto-release</DocsLink>
       </Card>
@@ -429,7 +442,7 @@ function ReleaseAutopilot() {
             {
               step: "Show a release in progress",
               say: "After merge and deploy, it releases by itself: staff first, then beta testers, then a gradual ramp, rolling back on its own if errors go up.",
-              show: "In LaunchDarkly, open the Releases page, or a flag's Release tab.",
+              show: "In LaunchDarkly, the Releases page: the demo flags are in progress, under Regressions, or under Ready for cleanup a week in. Gift card redemption's Release tab shows one environment's release.",
             },
             {
               step: "Close on cleanup",
