@@ -24,6 +24,7 @@ It replaces ToggleBank (ld-core-demo) as the core demo. Where ToggleBank covers 
 - [Running locally](#running-locally)
 - [How provisioning works](#how-provisioning-works)
 - [Repository layout](#repository-layout)
+- [Suggesting a change](#suggesting-a-change)
 - [Making changes](#making-changes)
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
@@ -391,6 +392,16 @@ Every workflow begins by checking the name it was given against `^[a-z0-9-]{1,30
         └── optimizations/      Recorded optimization runs the build replays
 ```
 
+## Suggesting a change
+
+Ideas for the store or the demo are welcome. Only Demo Engineering can push to this repository, so suggest a change through a pull request from your own copy:
+
+1. Click **Fork** at the top of the repository page to make your own copy.
+2. In your copy, make a branch and commit your change. [Running locally](#running-locally) shows how to try it first.
+3. Open a pull request from your branch to `main` here, saying what the change does and why.
+
+Demo Engineering reviews it and merges it. Nothing builds or deploys from a pull request, so opening one is safe. Questions go to [#ask-demoengineering](https://launchdarkly.slack.com/archives/C02G6QKME0L).
+
 ## Making changes
 
 **All LaunchDarkly resources come from `demo_resources.py`.** Nothing should be created by hand in a project, because the next Rebuild won't have it. The tables there say which `LDPlatform` method each one is passed to.
@@ -451,6 +462,7 @@ This repository and its Actions logs are **public**.
 - Never put a key, token, webhook URL or account ID in code, in a workflow's `echo`, or in a workflow expression that ends up in a printed script.
 - Secrets from GitHub are masked automatically. Anything else a workflow generates or receives as an input has to be masked with `::add-mask::` before it is used. The Delete workflow's webhook steps show how.
 - `.env`, `.env.local` and `.env.production` are git-ignored. Keep them that way.
+- **Only admins change branches.** A branch ruleset stops anyone but the repository's admins from creating, updating or deleting a branch, including merging into `main`. This also stops a workflow from being edited on a branch to skip the check below, so the repository's secrets stay out of reach. Everyone else suggests changes from a fork (see [Suggesting a change](#suggesting-a-change)). Keep the secrets at the repository level only while this ruleset is in place.
 - Every workflow starts with `authorize.yaml`, which stops the run unless Melanie or Kevin started it, and unless the name it was given is 1 to 30 lowercase letters, digits or hyphens. The Demo Hub starts every user's Create and Rebuild with Melanie's token, so users are unaffected. If the Demo Hub's token is ever replaced with someone else's, add their GitHub account to `authorize.yaml` first.
 - **No key is in the image.** The SDK key, the reset key and the demo key reach the pod from the namespace's Kubernetes Secret, written by the workflow. The image holds the client-side ID only, which is public by design. Redeploy rotates all three keys.
 - **The AI and demo routes are guarded** (`lib/apiGuard.ts`): the swag assistant, personal stylist, smart search, cart recovery, order review and their feedback routes, and the generators' and Reset demo's POSTs. Each is rate limited per client address and in total, caps its body size and its fields, and wants the store's demo key in an `x-demo-key` header. The browser fetches the key from `/api/demo-key`, so it is the store's identity rather than a visitor's: it stops scanners that hit every store alike and other sites making a visitor's browser call these routes, not a visitor who reads the page. The per-store totals are what cap the Bedrock spend: 40 AI answers a minute across a store, set for one presenter and a couple of followers, with no spend alert behind them. A store without a `DEMO_API_SECRET` answers 503 on these routes rather than serving them open.
