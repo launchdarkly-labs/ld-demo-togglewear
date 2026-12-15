@@ -12,6 +12,8 @@ import os
 import re
 import sys
 
+from public_stores import public_host
+
 DEPLOY_FILE = "./.github/workflows/deploy_files/deploy.yaml"
 ROOT_DOMAIN = "launchdarklydemos.com"
 NAMESPACE_PATTERN = re.compile(r"^[a-z0-9-]{1,50}$")
@@ -40,8 +42,33 @@ def main():
         text = f.read()
     for placeholder, value in replacements.items():
         text = text.replace(placeholder, value)
+    public = public_host(namespace)
+    if public:
+        text = add_public_address(text, f"{namespace}.{ROOT_DOMAIN}", public, namespace)
     with open(DEPLOY_FILE, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        sys.exit(f"deploy.yaml changed shape: expected one {old.strip()!r}")
+    return text.replace(old, new)
+
+
+def add_public_address(text, host, public, namespace):
+    text = replace_once(
+        text,
+        f"        - {host}\n",
+        f"        - {host}\n        - {public}\n",
+    )
+    rule = text[text.index(f"    - host: {host}\n"):]
+    text = text.rstrip("\n") + "\n" + rule.replace(f"host: {host}", f"host: {public}").rstrip("\n") + "\n"
+    return replace_once(
+        text,
+        f"              value: {namespace}\n            - name: AWS_REGION\n",
+        f"              value: {namespace}\n            - name: PUBLIC_MODE\n"
+        f"              value: \"true\"\n            - name: AWS_REGION\n",
+    )
 
 
 if __name__ == "__main__":

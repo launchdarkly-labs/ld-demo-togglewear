@@ -331,6 +331,16 @@ jobs:
           aws route53 change-resource-record-sets \
             --hosted-zone-id "$HOSTED_ZONE_ID" \
             --change-batch file://create-record.json
+
+          PUBLIC_HOST=$(python3 ./.github/workflows/public_stores.py "$DEMO_NAMESPACE")
+          if [ -n "$PUBLIC_HOST" ]; then
+            echo "Creating CNAME record for $PUBLIC_HOST → $NGINX_LB_HOSTNAME"
+            jq -n --arg name "$PUBLIC_HOST" --arg value "$NGINX_LB_HOSTNAME" \
+              '{Comment: "Public address", Changes: [{Action: "UPSERT", ResourceRecordSet: {Name: $name, Type: "CNAME", TTL: 300, ResourceRecords: [{Value: $value}]}}]}' > public-record.json
+            aws route53 change-resource-record-sets \
+              --hosted-zone-id "$HOSTED_ZONE_ID" \
+              --change-batch file://public-record.json
+          fi
         env:
           AWS_REGION: us-east-1
           ROOT_DOMAIN: launchdarklydemos.com

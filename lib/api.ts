@@ -9,16 +9,26 @@ import type { DemoKeyResponse } from "@/pages/api/demo-key";
 // without. The key is fetched once per page load and kept; a fetch that
 // failed is tried again on the next call.
 
-let keyPromise: Promise<string> | null = null;
+const NO_KEY: DemoKeyResponse = { key: "", publicMode: false };
+
+let infoPromise: Promise<DemoKeyResponse> | null = null;
+
+function demoKeyInfo(): Promise<DemoKeyResponse> {
+  infoPromise ??= fetch("/api/demo-key")
+    .then(async (res) => (res.ok ? ((await res.json()) as DemoKeyResponse) : NO_KEY))
+    .catch(() => {
+      infoPromise = null;
+      return NO_KEY;
+    });
+  return infoPromise;
+}
 
 export function demoKey(): Promise<string> {
-  keyPromise ??= fetch("/api/demo-key")
-    .then(async (res) => (res.ok ? ((await res.json()) as DemoKeyResponse).key : ""))
-    .catch(() => {
-      keyPromise = null;
-      return "";
-    });
-  return keyPromise;
+  return demoKeyInfo().then((info) => info.key);
+}
+
+export function isPublicStore(): Promise<boolean> {
+  return demoKeyInfo().then((info) => Boolean(info.publicMode));
 }
 
 export async function apiHeaders(client?: LDClient | null): Promise<Record<string, string>> {

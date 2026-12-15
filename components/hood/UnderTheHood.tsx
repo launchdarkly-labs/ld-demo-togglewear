@@ -15,6 +15,7 @@ import ArchitectureTab from "@/components/hood/ArchitectureTab";
 import CodeTab from "@/components/hood/CodeTab";
 import DemoToolsTab from "@/components/hood/DemoToolsTab";
 import LiveTab from "@/components/hood/LiveTab";
+import { usePublicStore } from "@/lib/usePublicStore";
 
 // Under the hood: the panel a user opens beside the store to show what the
 // store is doing in LaunchDarkly. ToggleBank spreads the same jobs over a
@@ -100,10 +101,16 @@ export function UnderTheHoodProvider({ children }: { children: ReactNode }) {
   const toggle = useCallback(() => setOpen((was) => !was), []);
   const close = useCallback(() => setOpen(false), []);
 
+  const publicStore = usePublicStore();
+  const tabs = publicStore ? TABS.filter((t) => t.id !== "tools") : TABS;
+  const shownTab = tabs.some((t) => t.id === tab) ? tab : "live";
+
   return (
     <HoodContext.Provider value={{ open, toggle, close }}>
       {children}
-      {rendered && <HoodPanel open={open} tab={tab} onTab={setTab} onClose={close} />}
+      {rendered && (
+        <HoodPanel open={open} tab={shownTab} tabs={tabs} onTab={setTab} onClose={close} />
+      )}
     </HoodContext.Provider>
   );
 }
@@ -286,11 +293,13 @@ function ZoomControls({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) =
 function HoodPanel({
   open,
   tab,
+  tabs,
   onTab,
   onClose,
 }: {
   open: boolean;
   tab: HoodTab;
+  tabs: typeof TABS;
   onTab: (tab: HoodTab) => void;
   onClose: () => void;
 }) {
@@ -380,7 +389,7 @@ function HoodPanel({
         </div>
 
         <div role="tablist" aria-label="Under the hood" className="-mb-px flex gap-1">
-          {TABS.map(({ id, label }) => (
+          {tabs.map(({ id, label }) => (
             <button
               key={id}
               type="button"

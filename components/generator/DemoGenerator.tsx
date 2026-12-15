@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import GeneratorPanel from "@/components/generator/GeneratorPanel";
+import { usePublicStore } from "@/lib/usePublicStore";
 
 // Cmd+K, or Ctrl+K off a Mac, opens the demo generator from any page, and so
 // does the Demo tools tab of Under the hood, for whoever doesn't know the
@@ -15,8 +16,10 @@ export function openDemoGenerator() {
 export default function DemoGenerator() {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const publicStore = usePublicStore();
 
   useEffect(() => {
+    if (publicStore) return;
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -30,7 +33,7 @@ export default function DemoGenerator() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener(OPEN_GENERATOR_EVENT, onOpen);
     };
-  }, []);
+  }, [publicStore]);
 
-  return open ? <GeneratorPanel onClose={close} /> : null;
+  return open && !publicStore ? <GeneratorPanel onClose={close} /> : null;
 }

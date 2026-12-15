@@ -178,6 +178,16 @@ export function SwagAssistantProvider({ children }: { children: ReactNode }) {
             conversationId: conversationIdRef.current,
           } satisfies SwagAssistantRequest),
         });
+        if (res.status === 429) {
+          const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+          if (conversation !== conversationRef.current) return;
+          setMessages((prev) => [
+            ...prev,
+            { id: `limit-${Date.now()}`, role: "assistant", text: error || FAILED_TEXT, failed: true },
+          ]);
+          setPending(false);
+          return;
+        }
         if (!res.ok) throw new Error(`Swag assistant answered ${res.status}`);
         const body = (await res.json()) as SwagAssistantReply;
         const pastOrders = ordersFor(person);

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { guard, LIMITS } from "@/lib/apiGuard";
+import { guard, LIMITS, PUBLIC_MODE } from "@/lib/apiGuard";
 
-export type DemoKeyResponse = { key: string };
+export type DemoKeyResponse = { key: string; publicMode: boolean };
 
 // Hands the browser this store's demo key, which it sends back as x-demo-key
 // on every guarded API call (lib/apiGuard.ts says what that does and does
@@ -17,5 +17,5 @@ export default function handler(req: NextApiRequest, res: NextApiResponse<DemoKe
     return res.status(405).json({ error: "Method not allowed" });
   }
   if (!guard(req, res, "demo-key", LIMITS.key, { auth: false })) return;
-  res.status(200).json({ key: process.env.DEMO_API_SECRET ?? "" });
+  res.status(200).json({ key: process.env.DEMO_API_SECRET ?? "", publicMode: PUBLIC_MODE });
 }

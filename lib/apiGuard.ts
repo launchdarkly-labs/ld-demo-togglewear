@@ -30,6 +30,8 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 export const DEMO_KEY_HEADER = "x-demo-key";
 
+export const PUBLIC_MODE = process.env.PUBLIC_MODE === "true";
+
 export type Limit = { perClient: number; total: number };
 
 // Requests allowed per minute, per client address and in total per route.
@@ -51,6 +53,11 @@ export const LIMITS = {
   key: { perClient: 60, total: 600 },
 } satisfies Record<string, Limit>;
 
+const PUBLIC_AI_PER_MINUTE: Limit = { perClient: 6, total: 20 };
+const PUBLIC_AI_PER_DAY: Limit = { perClient: 15, total: 100 };
+
+const CLOSED_WHEN_PUBLIC = new Set(["demo-reset", "generators"]);
+
 const WINDOW_MS = 60_000;
 // Above this many live windows, expired ones are swept on the next request.
 const SWEEP_ABOVE = 10_000;
@@ -58,7 +65,10 @@ const SWEEP_ABOVE = 10_000;
 type Window = { count: number; resetAt: number };
 
 // On globalThis so the dev server's module reloads keep the counts.
-const scope = globalThis as typeof globalThis & { __togglewearRateWindows?: Map<string, Window> };
+const scope = globalThis as typeof globalThis & {
+  __togglewearRateWindows?: Map<string, Window>;
+  __togglewearDaily?: { day: string; counts: Map<string, number> };
+};
 const windows = (scope.__togglewearRateWindows ??= new Map());
 
 // Counts one request against key and answers with how many seconds until the
@@ -75,6 +85,28 @@ function count(key: string, limit: number, now: number): number {
   window.count += 1;
   return window.count > limit ? Math.max(1, Math.ceil((window.resetAt - now) / 1000)) : 0;
 }
+
+const daily = (scope.__togglewearDaily ??= { day: "", counts: new Map() });
+
+function countDaily(client: string, now: number): "store" | "client" | null {
+  const day = new Date(now).toISOString().slice(0, 10);
+  if (daily.day !== day) {
+    daily.day = day;
+    daily.counts.clear();
+  }
+  const store = daily.counts.get("*") ?? 0;
+  const mine = daily.counts.get(client) ?? 0;
+  if (store >= PUBLIC_AI_PER_DAY.total) return "store";
+  if (mine >= PUBLIC_AI_PER_DAY.perClient) return "client";
+  daily.counts.set("*", store + 1);
+  daily.counts.set(client, mine + 1);
+  return null;
+}
+
+const DAILY_MESSAGES = {
+  store: "ToggleWear's AI features have answered all they can for today. Come back tomorrow!",
+  client: "You've reached today's limit for AI answers. Come back tomorrow!",
+};
 
 // The address the request came from. The ingress sets X-Real-IP to the
 // client's address; X-Forwarded-For is the fallback for other proxies, and
@@ -106,11 +138,23 @@ export function guard(
   limit: Limit,
   { auth = true }: { auth?: boolean } = {},
 ): boolean {
+  if (PUBLIC_MODE && CLOSED_WHEN_PUBLIC.has(route)) {
+    res.status(403).json({ error: "This store is public, so its demo controls are switched off." });
+    return false;
+  }
+  const isPublicAi = PUBLIC_MODE && limit === LIMITS.ai;
   const now = Date.now();
-  const retry = Math.max(
-    count(`${route}|${clientAddress(req)}`, limit.perClient, now),
-    count(`${route}|*`, limit.total, now),
-  );
+  const client = clientAddress(req);
+  const retry = isPublicAi
+    ? Math.max(
+        count(`${route}|${client}`, limit.perClient, now),
+        count(`public-ai|${client}`, PUBLIC_AI_PER_MINUTE.perClient, now),
+        count("public-ai|*", PUBLIC_AI_PER_MINUTE.total, now),
+      )
+    : Math.max(
+        count(`${route}|${client}`, limit.perClient, now),
+        count(`${route}|*`, limit.total, now),
+      );
   if (retry) {
     res.setHeader("Retry-After", String(retry));
     res.status(429).json({ error: "Too many requests. Try again in a moment." });
@@ -133,6 +177,13 @@ export function guard(
   if (!demoKeyMatches(req.headers[DEMO_KEY_HEADER], expected)) {
     res.status(401).json({ error: `Missing or wrong ${DEMO_KEY_HEADER} header` });
     return false;
+  }
+  if (isPublicAi) {
+    const over = countDaily(client, now);
+    if (over) {
+      res.status(429).json({ error: DAILY_MESSAGES[over] });
+      return false;
+    }
   }
   return true;
 }
