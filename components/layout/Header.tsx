@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useCart } from "@/components/cart/CartProvider";
 import { useUnderTheHood } from "@/components/hood/UnderTheHood";
+import { usePublicStore } from "@/lib/usePublicStore";
 import AccountMenu from "@/components/ui/AccountMenu";
 import SearchPanel from "@/components/ui/SearchPanel";
 import { useShopper } from "@/components/ui/ShopperProvider";
@@ -39,6 +40,7 @@ export default function Header({
   // the variant is read here rather than passed down from each page.
   const { variant } = useShopper();
   const { open: hoodOpen, toggle: toggleHood } = useUnderTheHood();
+  const publicStore = usePublicStore();
   // Read after hydration: the server does not know which host it is behind.
   const [eventStore, setEventStore] = useState(false);
   useEffect(() => setEventStore(isEventStore()), []);
@@ -183,19 +185,23 @@ export default function Header({
                 sits apart from the shop's own controls, past a divider at the
                 end of the bar. Hidden on phones, where it pushed into the logo
                 and the panel would cover the whole store anyway. */}
-            <span aria-hidden="true" className="ml-3 hidden h-5 w-px bg-grays-05 sm:block md:ml-5" />
-            <button
-              type="button"
-              aria-label="Under the hood"
-              aria-pressed={hoodOpen}
-              title="Under the hood: live backend, code, architecture and demo tools"
-              onClick={toggleHood}
-              className={`hidden items-center rounded-full px-2 py-1 sm:flex font-sohne-mono text-xsmall-mono transition-colors ${
-                hoodOpen ? "bg-base-lime text-grays-ld-black" : "text-grays-02 hover:text-grays-white"
-              }`}
-            >
-              {"</>"}
-            </button>
+            {!publicStore && (
+              <>
+                <span aria-hidden="true" className="ml-3 hidden h-5 w-px bg-grays-05 sm:block md:ml-5" />
+                <button
+                  type="button"
+                  aria-label="Under the hood"
+                  aria-pressed={hoodOpen}
+                  title="Under the hood: live backend, code, architecture and demo tools"
+                  onClick={toggleHood}
+                  className={`hidden items-center rounded-full px-2 py-1 sm:flex font-sohne-mono text-xsmall-mono transition-colors ${
+                    hoodOpen ? "bg-base-lime text-grays-ld-black" : "text-grays-02 hover:text-grays-white"
+                  }`}
+                >
+                  {"</>"}
+                </button>
+              </>
+            )}
           </div>
         </div>
 

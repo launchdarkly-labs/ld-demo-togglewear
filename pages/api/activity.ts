@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getServerClient } from "@/lib/ldServer";
+import { PUBLIC_MODE } from "@/lib/apiGuard";
 import { onActivity, recentActivity, type Activity } from "@/lib/activity";
 
 // The Live tab of Under the hood, as server-sent events: what the feed
@@ -11,6 +12,10 @@ import { onActivity, recentActivity, type Activity } from "@/lib/activity";
 const HEARTBEAT_MS = 25_000;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (PUBLIC_MODE) {
+    res.status(404).end();
+    return;
+  }
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     res.status(405).end();

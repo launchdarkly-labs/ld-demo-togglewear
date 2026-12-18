@@ -102,15 +102,11 @@ export function UnderTheHoodProvider({ children }: { children: ReactNode }) {
   const close = useCallback(() => setOpen(false), []);
 
   const publicStore = usePublicStore();
-  const tabs = publicStore ? TABS.filter((t) => t.id !== "tools") : TABS;
-  const shownTab = tabs.some((t) => t.id === tab) ? tab : "live";
 
   return (
     <HoodContext.Provider value={{ open, toggle, close }}>
       {children}
-      {rendered && (
-        <HoodPanel open={open} tab={shownTab} tabs={tabs} onTab={setTab} onClose={close} />
-      )}
+      {rendered && !publicStore && <HoodPanel open={open} tab={tab} onTab={setTab} onClose={close} />}
     </HoodContext.Provider>
   );
 }
@@ -293,13 +289,11 @@ function ZoomControls({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) =
 function HoodPanel({
   open,
   tab,
-  tabs,
   onTab,
   onClose,
 }: {
   open: boolean;
   tab: HoodTab;
-  tabs: typeof TABS;
   onTab: (tab: HoodTab) => void;
   onClose: () => void;
 }) {
@@ -389,7 +383,7 @@ function HoodPanel({
         </div>
 
         <div role="tablist" aria-label="Under the hood" className="-mb-px flex gap-1">
-          {tabs.map(({ id, label }) => (
+          {TABS.map(({ id, label }) => (
             <button
               key={id}
               type="button"
